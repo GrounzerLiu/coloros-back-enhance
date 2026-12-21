@@ -2,7 +2,6 @@
 
 面向 ColorOS 17（Android 17）的 LSPosed 模块：在 SystemUI 进程修复系统边缘返回手势丢失的应用内预测性返回跟手进度。
 
-当前版本 v0.2.1（versionCode 3）。
 
 ## 原理与修复
 
@@ -10,7 +9,6 @@ ColorOS 17 对只实现 `android.window.OnBackAnimationCallback` 的应用，也
 
 开启修复后，模块把该方法的 `true` 强制改为 `false`，让 SystemUI 重新接管触摸指针并逐帧派发 `onBackProgressed`，由应用绘制跟手动画。
 
-测试 App `io.github.grounzerliu.backgesturetest` 实现 `OnBackAnimationCallback` 并直接统计回调：开启修复后从屏幕边缘滑动，`STARTED → 142 次 PROGRESS → INVOKED`。
 
 ## 适用环境
 
@@ -33,13 +31,7 @@ ColorOS 17 对只实现 `android.window.OnBackAnimationCallback` 的应用，也
    adb shell su -c 'kill -9 $(pidof com.android.systemui)'
    ```
 
-4. 在实现了 `OnBackAnimationCallback` 的应用中从屏幕边缘慢滑，观察跟手动画；重新打开模块会显示修复状态。
-
-开启修复后可用下面的命令查看拦截日志：
-
-```bash
-adb logcat -s ColorBackProbe
-```
+4. 在实现了 `OnBackAnimationCallback` 的应用中从屏幕边缘慢滑，观察跟手动画。
 
 ## 构建
 
