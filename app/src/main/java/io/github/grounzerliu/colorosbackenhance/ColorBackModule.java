@@ -26,6 +26,22 @@ public class ColorBackModule extends XposedModule {
     private static final String LOG_TAG = "ColorBackProbe";
     private static final String P = "ColorBackProbe: ";
 
+    private static void plog(int level, String message) {
+        plog(level, message, null);
+    }
+
+    private static void plog(int level, String message, Throwable t) {
+        if (t != null) {
+            Log.e(LOG_TAG, message, t);
+        } else if (level >= Log.ERROR) {
+            Log.e(LOG_TAG, message);
+        } else if (level >= Log.WARN) {
+            Log.w(LOG_TAG, message);
+        } else {
+            Log.i(LOG_TAG, message);
+        }
+    }
+
     private SharedPreferences prefs;
     private volatile boolean probe = Prefs.DEFAULT_PROBE;
     private volatile boolean fix = Prefs.DEFAULT_FIX;
@@ -37,13 +53,13 @@ public class ColorBackModule extends XposedModule {
                     reload();
                 } else if (Prefs.KEY_PROBE.equals(key) || Prefs.KEY_FIX.equals(key)) {
                     reload();
-                    log(Log.INFO, null, P + "远程配置变更 " + key + " probe=" + probe + " fix=" + fix);
+                    plog(Log.INFO, P + "远程配置变更 " + key + " probe=" + probe + " fix=" + fix);
                 }
             };
 
     @Override
     public void onModuleLoaded(XposedModuleInterface.ModuleLoadedParam param) {
-        log(Log.INFO, null, P + "模块已加载 process=" + param.getProcessName());
+        plog(Log.INFO, P + "模块已加载 process=" + param.getProcessName());
     }
 
     @Override
@@ -55,10 +71,10 @@ public class ColorBackModule extends XposedModule {
                 prefs.registerOnSharedPreferenceChangeListener(prefsListener);
             }
         } catch (Throwable t) {
-            log(Log.WARN, null, P + "远程配置不可用，使用默认值 " + t, t);
+            plog(Log.WARN, P + "远程配置不可用，使用默认值 " + t, t);
         }
         reload();
-        log(Log.INFO, null, P + "onPackageReady pkg=" + pkg
+        plog(Log.INFO, P + "onPackageReady pkg=" + pkg
                 + " probe=" + probe + " fix=" + fix);
         if (Prefs.SYSTEMUI_PACKAGE.equals(pkg)) {
             hookSystemUi(param.getClassLoader(), pkg);
@@ -82,7 +98,7 @@ public class ColorBackModule extends XposedModule {
         // BackAnimationController：帧驱动分发核心
         String bac = "com.android.wm.shell.back.BackAnimationController";
         hookProbe(cl, bac, "onBackNavigationInfoReceived",
-                types(cl, "android.window.BackNavigationInfo", "com.android.wm.shell.back.BackTouchTracker"),
+                types(cl, "android.window.BackNavigationInfo", "android.window.BackTouchTracker"),
                 (chain, ret) -> "onBackNavigationInfoReceived info=" + chain.getArg(0));
         hookProbe(cl, bac, "onThresholdCrossed", types(cl),
                 (chain, ret) -> "onThresholdCrossed");
@@ -106,8 +122,7 @@ public class ColorBackModule extends XposedModule {
                 (chain, ret) -> "tryPilferPointers");
         hookProbe(cl, bac, "setTriggerBack", types(cl, "boolean"),
                 (chain, ret) -> "setTriggerBack trigger=" + chain.getArg(0));
-        hookProbe(cl, bac, "isAppProgressGenerationAllowed", types(cl),
-                (chain, ret) -> "isAppProgressGenerationAllowed -> " + ret);
+        hookAppProgressAllowed(cl, bac);
         hookProbe(cl, bac, "shouldDispatchToAnimator", types(cl),
                 (chain, ret) -> "shouldDispatchToAnimator -> " + ret);
         hookProbe(cl, bac, "shouldCancelBackNavigation",
@@ -116,7 +131,36 @@ public class ColorBackModule extends XposedModule {
         hookProbe(cl, bac, "onMotionEvent", types(cl, "float", "float", "int", "int", "int"),
                 (chain, ret) -> "onMotionEvent x=" + chain.getArg(0) + " y=" + chain.getArg(1)
                         + " action=" + chain.getArg(2) + " swipeEdge=" + chain.getArg(3));
-        log(Log.INFO, null, P + "SystemUI hooks installed=" + hooks.size() + " process=" + process);
+        plog(Log.INFO, P + "SystemUI hooks installed=" + hooks.size() + " process=" + process);
+    }
+
+    /**
+     * 修复 hook：ColorOS 17 对 FlClash 这类只实现 OnBackAnimationCallback 的应用也会令
+     * isAppProgressGenerationAllowed() 返回 true，导致 SystemUI 在 dispatchOnBackProgressed
+     * 里跳过 onBackProgressed 且不劫持指针，应用只能收到 onBackStarted / onBackCancelled。
+     * 打开修复开关后强制返回 false：SystemUI 会正常 pilfer 指针并向应用逐帧派发进度。
+     */
+    private void hookAppProgressAllowed(ClassLoader cl, String className) {
+        String methodName = "isAppProgressGenerationAllowed";
+        try {
+            Class<?> c = Class.forName(className, false, cl);
+            Method m = c.getDeclaredMethod(methodName);
+            m.setAccessible(true);
+            hooks.add(hook(m).intercept(chain -> {
+                Object ret = chain.proceed();
+                boolean orig = Boolean.TRUE.equals(ret);
+                if (probe) {
+                    plog(Log.INFO, P + "BackAnimationController.isAppProgressGenerationAllowed -> " + ret);
+                }
+                if (fix && orig) {
+                    plog(Log.INFO, P + "FIX isAppProgressGenerationAllowed true -> false");
+                    return Boolean.FALSE;
+                }
+                return ret;
+            }));
+        } catch (Throwable t) {
+            plog(Log.ERROR, P + "hook 失败 " + className + "." + methodName + ": " + t, t);
+        }
     }
 
     private void hookApp(ClassLoader cl, String process) {
@@ -146,7 +190,32 @@ public class ColorBackModule extends XposedModule {
                 (chain, ret) -> "dispatcher.onBackStarted cb=" + chain.getArg(0) + " event=" + chain.getArg(1) + " observerOnly=" + chain.getArg(2));
         hookProbe(cl, dispatcher, "onBackInvoked", types(cl, "android.window.OnBackInvokedCallback"),
                 (chain, ret) -> "dispatcher.onBackInvoked cb=" + chain.getArg(0));
-        log(Log.INFO, null, P + "App hooks installed=" + hooks.size() + " process=" + process);
+        hookFlutterCallbackProbe(cl);
+        plog(Log.INFO, P + "App hooks installed=" + hooks.size() + " process=" + process);
+    }
+
+    /**
+     * FlClash 0.9.7（Flutter）的 OnBackAnimationCallback 实现类在 dex 中为默认包的 g60
+     * （jadx 反编译文件显示为 defpackage.g60，但运行时类名是 "g60"）。
+     * 仅加探针，确认 framework 的 BackProgressAnimator 是否把进度送到 Flutter 的回调。
+     */
+    private void hookFlutterCallbackProbe(ClassLoader cl) {
+        String name = "g60";
+        try {
+            Class.forName(name, false, cl);
+        } catch (Throwable t) {
+            plog(Log.INFO, P + "Flutter callback probe skipped (" + name + " not found)");
+            return;
+        }
+        hookProbe(cl, name, "onBackStarted", types(cl, "android.window.BackEvent"),
+                (chain, ret) -> "flutter g60.onBackStarted event=" + chain.getArg(0));
+        hookProbe(cl, name, "onBackProgressed", types(cl, "android.window.BackEvent"),
+                (chain, ret) -> "flutter g60.onBackProgressed event=" + chain.getArg(0));
+        hookProbe(cl, name, "onBackInvoked", types(cl),
+                (chain, ret) -> "flutter g60.onBackInvoked");
+        hookProbe(cl, name, "onBackCancelled", types(cl),
+                (chain, ret) -> "flutter g60.onBackCancelled");
+        plog(Log.INFO, P + "Flutter callback hooks installed: " + name);
     }
 
     private static Class<?>[] types(ClassLoader cl, String... names) {
@@ -186,28 +255,28 @@ public class ColorBackModule extends XposedModule {
                 String enter = null;
                 try {
                     enter = describer.describe(chain, "<enter>");
-                    log(Log.INFO, null, P + label + " → " + enter);
+                    plog(Log.INFO, P + label + " → " + enter);
                 } catch (Throwable ignored) {
                 }
                 try {
                     Object ret = chain.proceed();
                     try {
                         if (fix && enter != null) {
-                            log(Log.INFO, null, P + label + " ← " + describer.describe(chain, ret));
+                            plog(Log.INFO, P + label + " ← " + describer.describe(chain, ret));
                         } else if (enter != null) {
-                            log(Log.INFO, null, P + label + " ← " + describer.describe(chain, ret));
+                            plog(Log.INFO, P + label + " ← " + describer.describe(chain, ret));
                         }
                     } catch (Throwable ignored) {
                     }
                     return ret;
                 } catch (Throwable t) {
-                    log(Log.WARN, null, P + label + " threw " + t, t);
+                    plog(Log.WARN, P + label + " threw " + t, t);
                     throw t;
                 }
             });
             hooks.add(handle);
         } catch (Throwable t) {
-            log(Log.ERROR, null, P + "hook 失败 " + className + "." + methodName + ": " + t, t);
+            plog(Log.ERROR, P + "hook 失败 " + className + "." + methodName + ": " + t, t);
         }
     }
 }

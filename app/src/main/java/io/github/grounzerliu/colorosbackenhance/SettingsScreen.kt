@@ -28,7 +28,10 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.BugReport
 import androidx.compose.material.icons.rounded.ContentCopy
+import androidx.compose.material.icons.rounded.RestartAlt
 import androidx.compose.material.icons.rounded.Swipe
+import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -64,6 +67,9 @@ fun ColorBackScreen() {
     var probe by remember { mutableStateOf(store.getProbe()) }
     var fix by remember { mutableStateOf(store.getFix()) }
     var connected by remember { mutableStateOf(store.isConnected()) }
+    var restarting by remember { mutableStateOf(false) }
+    var restartMsg by remember { mutableStateOf<String?>(null) }
+    var restartOk by remember { mutableStateOf<Boolean?>(null) }
     val listener = remember {
         object : SettingsStore.Listener {
             override fun onSettingsChanged() {
@@ -102,6 +108,23 @@ fun ColorBackScreen() {
             Header()
             Spacer(Modifier.height(16.dp))
             StatusCard(connected, probe, fix)
+            Spacer(Modifier.height(12.dp))
+            RestartSystemUiCard(
+                restarting = restarting,
+                message = restartMsg,
+                ok = restartOk,
+                onRestart = {
+                    restarting = true
+                    restartOk = null
+                    restartMsg = "正在请求 Root 权限并重启系统界面…"
+                    SystemUiRestarter.restart { success, text ->
+                        restarting = false
+                        restartOk = success
+                        restartMsg = text
+                        Toast.makeText(context, text, Toast.LENGTH_LONG).show()
+                    }
+                },
+            )
             Spacer(Modifier.height(22.dp))
             SectionLabel("功能开关")
             ToggleCard(
@@ -120,7 +143,7 @@ fun ColorBackScreen() {
                 icon = Icons.Rounded.Swipe,
                 tint = colors.secondary,
                 title = "恢复应用内跟手动画（实验）",
-                desc = "按诊断结论重写被阻断的进度分发条件。当前处于探针阶段，找到明确断点后在此启用对应修复。",
+                desc = "强制关闭 isAppProgressGenerationAllowed，让 SystemUI 重新劫持指针并向应用逐帧派发 onBackProgressed 进度。",
                 checked = fix,
                 onCheckedChange = {
                     fix = it
@@ -241,6 +264,82 @@ private fun SectionLabel(text: String) {
 }
 
 @Composable
+private fun RestartSystemUiCard(
+    restarting: Boolean,
+    message: String?,
+    ok: Boolean?,
+    onRestart: () -> Unit,
+) {
+    val colors = MaterialTheme.colorScheme
+    Surface(
+        shape = RoundedCornerShape(20.dp),
+        color = colors.surface,
+        border = BorderStroke(1.dp, colors.outlineVariant),
+    ) {
+        Column(Modifier.fillMaxWidth().padding(16.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Box(
+                    Modifier
+                        .size(40.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(colors.tertiary.copy(alpha = 0.14f)),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        Icons.Rounded.RestartAlt,
+                        contentDescription = null,
+                        tint = colors.tertiary,
+                        modifier = Modifier.size(24.dp),
+                    )
+                }
+                Spacer(Modifier.width(12.dp))
+                Column(Modifier.weight(1f)) {
+                    Text("重启系统界面", style = MaterialTheme.typography.titleMedium, color = colors.onSurface)
+                    Spacer(Modifier.height(4.dp))
+                    Text(
+                        "更新模块或切换功能后用 Root 结束 SystemUI，约 2 秒后系统会自动拉起并重新加载本模块。",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = colors.onSurfaceVariant,
+                    )
+                }
+            }
+            Spacer(Modifier.height(12.dp))
+            Button(
+                onClick = onRestart,
+                enabled = !restarting,
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                if (restarting) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(16.dp),
+                        strokeWidth = 2.dp,
+                        color = colors.onPrimary,
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    Text(if (restarting) "正在重启…" else "使用 Root 重启系统界面")
+                } else {
+                    Icon(Icons.Rounded.RestartAlt, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(8.dp))
+                    Text("使用 Root 重启系统界面")
+                }
+            }
+            if (message != null) {
+                Spacer(Modifier.height(8.dp))
+                Text(
+                    message,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = when (ok) {
+                        true -> ConnectedGreen
+                        false -> colors.error
+                        null -> colors.onSurfaceVariant
+                    },
+                )
+            }
+        }
+    }
+}
+
+@Composable
 private fun ToggleCard(
     icon: ImageVector,
     tint: Color,
@@ -295,7 +394,7 @@ private fun StepsCard(context: Context) {
         border = BorderStroke(1.dp, colors.outlineVariant),
     ) {
         Column(Modifier.fillMaxWidth().padding(16.dp)) {
-            StepRow("1", "在 LSPosed 管理器启用「ColorOS 返回增强」，固定作用域为 SystemUI 与 FlClash。首次启用或系统更新后重启一次手机。")
+            StepRow("1", "在 LSPosed 管理器启用「ColorOS 返回增强」（固定作用域 SystemUI、FlClash）。首次启用后重启一次手机；日常更新模块或切换开关后点上方「使用 Root 重启系统界面」即可。")
             Spacer(Modifier.height(10.dp))
             StepRow("2", "打开 FlClash 进入二级页面，从屏幕最左或最右边缘向屏幕内慢慢滑 1~2 厘米，停顿一下再松手，重复 2~3 次，再做一次滑回边缘取消。")
             Spacer(Modifier.height(10.dp))
