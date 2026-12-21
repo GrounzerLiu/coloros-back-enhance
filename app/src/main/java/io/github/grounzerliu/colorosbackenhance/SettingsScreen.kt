@@ -5,6 +5,7 @@ import android.content.ClipboardManager
 import android.content.Context
 import android.widget.Toast
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
@@ -51,6 +52,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -179,16 +181,15 @@ private fun Header() {
     Row(verticalAlignment = Alignment.CenterVertically) {
         Box(
             Modifier
-                .size(48.dp)
-                .clip(RoundedCornerShape(16.dp))
-                .background(Brush.linearGradient(listOf(colors.primary, colors.secondary))),
+                .size(50.dp)
+                .clip(RoundedCornerShape(15.dp))
+                .background(Color(0xFF4338CA)),
             contentAlignment = Alignment.Center,
         ) {
-            Icon(
-                Icons.Rounded.Swipe,
+            Image(
+                painter = painterResource(R.drawable.ic_brand_mark),
                 contentDescription = null,
-                tint = Color.White,
-                modifier = Modifier.size(28.dp),
+                modifier = Modifier.size(38.dp),
             )
         }
         Spacer(Modifier.width(14.dp))
