@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">ColorOS 返回增强</string>
-    <string name="app_description">恢复 ColorOS 单 Activity 应用内预测性返回跟手动画（LSPosed 诊断与增强模块）</string>
+    <string name="app_description">恢复 ColorOS 上实现了 OnBackAnimationCallback 的应用的预测性返回跟手进度（LSPosed 修复模块）</string>
 </resources>

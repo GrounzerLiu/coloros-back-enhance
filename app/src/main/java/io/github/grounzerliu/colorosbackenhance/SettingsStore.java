@@ -14,7 +14,7 @@ import io.github.libxposed.service.XposedService;
 /**
  * 设置仓库：本地 SharedPreferences 是设置页立即生效的数据源；
  * 绑定到 LSPosed 服务后，把配置镜像到框架的 RemotePreferences（组名 {@link Prefs#REMOTE_GROUP}），
- * 被注入的 SystemUI / 应用进程从那里读取。
+ * 被注入的 SystemUI 进程从那里读取。
  */
 public final class SettingsStore {
     private static final String TAG = "ColorBackEnhance";
@@ -51,11 +51,28 @@ public final class SettingsStore {
     // ------------------------------------------------------------------ 读取
 
     public boolean getProbe() {
-        return local.getBoolean(Prefs.KEY_PROBE, Prefs.DEFAULT_PROBE);
+        return readLocalBoolean(Prefs.KEY_PROBE, Prefs.DEFAULT_PROBE);
     }
 
     public boolean getFix() {
-        return local.getBoolean(Prefs.KEY_FIX, Prefs.DEFAULT_FIX);
+        return readLocalBoolean(Prefs.KEY_FIX, Prefs.DEFAULT_FIX);
+    }
+
+    private boolean readLocalBoolean(String key, boolean def) {
+        try {
+            return local.getBoolean(key, def);
+        } catch (Throwable t) {
+            Log.w(TAG, "读取本地设置失败 " + key, t);
+            return def;
+        }
+    }
+
+    private void writeLocalBoolean(String key, boolean value) {
+        try {
+            local.edit().putBoolean(key, value).apply();
+        } catch (Throwable t) {
+            Log.w(TAG, "写入本地设置失败 " + key, t);
+        }
     }
 
     public boolean isConnected() {
@@ -85,13 +102,13 @@ public final class SettingsStore {
     // ------------------------------------------------------------------ 写入
 
     public void setProbe(boolean value) {
-        local.edit().putBoolean(Prefs.KEY_PROBE, value).apply();
+        writeLocalBoolean(Prefs.KEY_PROBE, value);
         pushOrMark();
         notifyListeners();
     }
 
     public void setFix(boolean value) {
-        local.edit().putBoolean(Prefs.KEY_FIX, value).apply();
+        writeLocalBoolean(Prefs.KEY_FIX, value);
         pushOrMark();
         notifyListeners();
     }
@@ -99,14 +116,20 @@ public final class SettingsStore {
     private void pushOrMark() {
         SharedPreferences r = remote;
         if (r == null) {
-            local.edit().putBoolean(KEY_PENDING_SYNC, true).apply();
+            writeLocalBoolean(KEY_PENDING_SYNC, true);
             return;
         }
-        r.edit()
-                .putBoolean(Prefs.KEY_PROBE, getProbe())
-                .putBoolean(Prefs.KEY_FIX, getFix())
-                .apply();
-        local.edit().putBoolean(KEY_PENDING_SYNC, false).apply();
+        try {
+            r.edit()
+                    .putBoolean(Prefs.KEY_PROBE, getProbe())
+                    .putBoolean(Prefs.KEY_FIX, getFix())
+                    .apply();
+            writeLocalBoolean(KEY_PENDING_SYNC, false);
+        } catch (Throwable t) {
+            // 服务刚断开或写入失败时不能让它逃到主线程导致设置页崩溃。
+            Log.w(TAG, "同步到 LSPosed 配置失败，标记待同步", t);
+            writeLocalBoolean(KEY_PENDING_SYNC, true);
+        }
     }
 
     // ------------------------------------------------------------------ LSPosed 服务
@@ -127,26 +150,31 @@ public final class SettingsStore {
 
     private void handleServiceBind(XposedService boundService) {
         try {
+            if (boundService == null) {
+                notifyListeners();
+                return;
+            }
             SharedPreferences r = boundService.getRemotePreferences(Prefs.REMOTE_GROUP);
             if (r == null) {
                 Log.w(TAG, "XposedService.getRemotePreferences 返回 null");
+                notifyListeners();
                 return;
             }
-            boolean pending = local.getBoolean(KEY_PENDING_SYNC, false);
+            boolean pending = readLocalBoolean(KEY_PENDING_SYNC, false);
             if (pending || !r.contains(Prefs.KEY_PROBE)) {
                 // 本地有未同步改动，或框架里还没有配置：把本地推到框架。
                 r.edit()
                         .putBoolean(Prefs.KEY_PROBE, getProbe())
                         .putBoolean(Prefs.KEY_FIX, getFix())
                         .apply();
-                local.edit().putBoolean(KEY_PENDING_SYNC, false).apply();
+                writeLocalBoolean(KEY_PENDING_SYNC, false);
             } else {
                 // 框架里已有配置（例如重装模块）：以框架为准拉回本地。
-                local.edit()
-                        .putBoolean(Prefs.KEY_PROBE, r.getBoolean(Prefs.KEY_PROBE, Prefs.DEFAULT_PROBE))
-                        .putBoolean(Prefs.KEY_FIX, r.getBoolean(Prefs.KEY_FIX, Prefs.DEFAULT_FIX))
-                        .putBoolean(KEY_PENDING_SYNC, false)
-                        .apply();
+                boolean remoteProbe = r.getBoolean(Prefs.KEY_PROBE, Prefs.DEFAULT_PROBE);
+                boolean remoteFix = r.getBoolean(Prefs.KEY_FIX, Prefs.DEFAULT_FIX);
+                writeLocalBoolean(Prefs.KEY_PROBE, remoteProbe);
+                writeLocalBoolean(Prefs.KEY_FIX, remoteFix);
+                writeLocalBoolean(KEY_PENDING_SYNC, false);
             }
             service = boundService;
             remote = r;

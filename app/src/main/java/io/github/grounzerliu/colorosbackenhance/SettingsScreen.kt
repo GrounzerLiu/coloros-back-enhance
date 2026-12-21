@@ -117,11 +117,20 @@ fun ColorBackScreen() {
                     restarting = true
                     restartOk = null
                     restartMsg = "正在请求 Root 权限并重启系统界面…"
-                    SystemUiRestarter.restart { success, text ->
+                    try {
+                        SystemUiRestarter.restart { success, text ->
+                            restarting = false
+                            restartOk = success
+                            restartMsg = text
+                            try {
+                                Toast.makeText(context.applicationContext, text, Toast.LENGTH_LONG).show()
+                            } catch (ignored: Throwable) {
+                            }
+                        }
+                    } catch (t: Throwable) {
                         restarting = false
-                        restartOk = success
-                        restartMsg = text
-                        Toast.makeText(context, text, Toast.LENGTH_LONG).show()
+                        restartOk = false
+                        restartMsg = "重启失败：$t"
                     }
                 },
             )
@@ -131,7 +140,7 @@ fun ColorBackScreen() {
                 icon = Icons.Rounded.BugReport,
                 tint = colors.primary,
                 title = "运行时诊断日志",
-                desc = "在 SystemUI 与 FlClash 进程记录预测性返回回调链（日志标签 ColorBackProbe），只读不改行为。",
+                desc = "在 SystemUI 进程记录预测性返回分发与修复钩子的调用（日志标签 ColorBackProbe），只读诊断，不改变业务行为。",
                 checked = probe,
                 onCheckedChange = {
                     probe = it
@@ -142,8 +151,8 @@ fun ColorBackScreen() {
             ToggleCard(
                 icon = Icons.Rounded.Swipe,
                 tint = colors.secondary,
-                title = "恢复应用内跟手动画（实验）",
-                desc = "强制关闭 isAppProgressGenerationAllowed，让 SystemUI 重新劫持指针并向应用逐帧派发 onBackProgressed 进度。",
+                title = "恢复应用内跟手动画",
+                desc = "强制关闭应用预测进度开关，让 SystemUI 重新接管触摸指针，并逐帧向应用派发 onBackProgressed 进度。切换后需重启系统界面（或重启手机）生效。",
                 checked = fix,
                 onCheckedChange = {
                     fix = it
@@ -155,7 +164,7 @@ fun ColorBackScreen() {
             StepsCard(context)
             Spacer(Modifier.height(22.dp))
             Text(
-                "v0.1.0 · libxposed API 102 · 固定作用域：com.android.systemui、com.follow.clash",
+                "v0.2.0 · libxposed API 102 · 推荐作用域：com.android.systemui（可改）",
                 style = MaterialTheme.typography.bodySmall,
                 color = colors.onSurfaceVariant,
                 modifier = Modifier.padding(bottom = 24.dp),
@@ -222,7 +231,7 @@ private fun StatusCard(connected: Boolean, probe: Boolean, fix: Boolean) {
                         color = colors.onSurface,
                     )
                     Text(
-                        if (connected) "设置修改会实时推送到 SystemUI 与 FlClash 进程"
+                        if (connected) "设置修改会实时同步到 LSPosed 框架配置"
                         else "请在 LSPosed 管理器启用本模块，再回到这里查看连接状态",
                         style = MaterialTheme.typography.bodySmall,
                         color = colors.onSurfaceVariant,
@@ -233,7 +242,7 @@ private fun StatusCard(connected: Boolean, probe: Boolean, fix: Boolean) {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 StatusChip(if (probe) "诊断日志 开" else "诊断日志 关")
                 StatusChip(if (fix) "修复 开" else "修复 关")
-                StatusChip("固定作用域 2")
+                StatusChip("作用域可改")
             }
         }
     }
@@ -384,9 +393,17 @@ private fun StepsCard(context: Context) {
     val colors = MaterialTheme.colorScheme
     val dark = isSystemInDarkTheme()
     val copy: () -> Unit = {
-        val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-        cm.setPrimaryClip(ClipData.newPlainText("adb", ADB_CMD))
-        Toast.makeText(context, "已复制命令", Toast.LENGTH_SHORT).show()
+        try {
+            val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+            if (cm != null) {
+                cm.setPrimaryClip(ClipData.newPlainText("adb", ADB_CMD))
+                Toast.makeText(context.applicationContext, "已复制命令", Toast.LENGTH_SHORT).show()
+            } else {
+                Toast.makeText(context.applicationContext, "无法访问剪贴板", Toast.LENGTH_SHORT).show()
+            }
+        } catch (t: Throwable) {
+            Toast.makeText(context.applicationContext, "复制失败：${t.message}", Toast.LENGTH_SHORT).show()
+        }
     }
     Surface(
         shape = RoundedCornerShape(20.dp),
@@ -394,11 +411,11 @@ private fun StepsCard(context: Context) {
         border = BorderStroke(1.dp, colors.outlineVariant),
     ) {
         Column(Modifier.fillMaxWidth().padding(16.dp)) {
-            StepRow("1", "在 LSPosed 管理器启用「ColorOS 返回增强」（固定作用域 SystemUI、FlClash）。首次启用后重启一次手机；日常更新模块或切换开关后点上方「使用 Root 重启系统界面」即可。")
+            StepRow("1", "在 LSPosed 管理器启用「ColorOS 返回增强」。推荐作用域只勾选 com.android.systemui；模块作用域可自由增删，但修复只在 SystemUI 进程生效。首次启用后重启一次手机；日常更新模块或切换开关后点上方「使用 Root 重启系统界面」即可。")
             Spacer(Modifier.height(10.dp))
-            StepRow("2", "打开 FlClash 进入二级页面，从屏幕最左或最右边缘向屏幕内慢慢滑 1~2 厘米，停顿一下再松手，重复 2~3 次，再做一次滑回边缘取消。")
+            StepRow("2", "打开实现了 OnBackAnimationCallback 的应用，从屏幕最左或最右边缘向屏幕内慢慢滑 1~2 厘米，停顿一下再松手；也可滑回边缘取消。观察应用的跟手动画是否恢复。")
             Spacer(Modifier.height(10.dp))
-            StepRow("3", "电脑连接手机后执行下面命令并复现，把输出的日志文件交给助手定位断点：")
+            StepRow("3", "电脑连接手机后执行下面命令并复现，即可看到 ColorBackProbe 诊断日志：")
             Spacer(Modifier.height(10.dp))
             Surface(
                 shape = RoundedCornerShape(12.dp),

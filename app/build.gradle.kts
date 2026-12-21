@@ -22,8 +22,8 @@ android {
         applicationId = "io.github.grounzerliu.colorosbackenhance"
         minSdk = 29
         targetSdk = 37
-        versionCode = 1
-        versionName = "0.1.0"
+        versionCode = 2
+        versionName = "0.2.0"
     }
 
     signingConfigs {
@@ -62,10 +62,6 @@ android {
         compose = true
     }
 
-    lint {
-        // 模块使用 QUERY_ALL_PACKAGES 来列出可勾选的应用；这是侧载模块的预期用途。
-        disable += "QueryAllPackagesPermission"
-    }
 }
 
 dependencies {
