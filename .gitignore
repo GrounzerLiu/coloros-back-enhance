@@ -10,7 +10,9 @@ captures/
 .externalNativeBuild/
 .cxx/
 
-# JVM / Gradle 崩溃转储
+# IDE / Kotlin 会话缓存与 JVM / Gradle 崩溃转储
+.kotlin/
+replay_pid*.log
 hs_err_pid*.log
 *.hprof
 
