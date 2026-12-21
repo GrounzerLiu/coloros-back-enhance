@@ -1,0 +1,17 @@
+# Gradle / Android build outputs
+.gradle/
+build/
+app/build/
+local.properties
+*.iml
+.idea/
+.DS_Store
+captures/
+.externalNativeBuild/
+.cxx/
+
+# JVM / Gradle 崩溃转储
+hs_err_pid*.log
+*.hprof
+
+# 说明：keystore/ 与 keystore.properties 是公开的模块签名材料，故意提交到仓库，便于复现构建。
