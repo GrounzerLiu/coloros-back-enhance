@@ -13,7 +13,6 @@ ColorOS 17 对只实现 `android.window.OnBackAnimationCallback` 的应用，也
 验证记录：
 
 - 最小测试 App（`io.github.grounzerliu.backgesturetest`，源码在 `D:\any\coloros-back\gesture-test`）直接实现 `OnBackAnimationCallback`。开启修复后实测 `STARTED → 130 次 PROGRESS → INVOKED`，界面上的方块随手指移动；v0.2.0 安装后复测 `STARTED → 130 次 PROGRESS → INVOKED`，无崩溃。
-- FlClash 0.9.7 的 Flutter 回调类 `g60.onBackProgressed` 已能收到 180 多次调用（progress 0.12→0.55+，无异常），系统到 Flutter 引擎的链路已通；但 FlClash 使用自定义 Flutter 路由/转场，不消费该进度，界面仍无动画。这属于应用 Dart 层实现，不在本模块修补范围内。
 
 ## 适用环境
 
