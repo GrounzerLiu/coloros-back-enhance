@@ -14,7 +14,7 @@ import io.github.libxposed.service.XposedService;
 /**
  * 设置仓库：本地 SharedPreferences 是设置页立即生效的数据源；
  * 绑定到 LSPosed 服务后，把配置镜像到框架的 RemotePreferences（组名 {@link Prefs#REMOTE_GROUP}），
- * 被注入的 SystemUI 进程从那里读取。
+ * 被注入的 SystemUI 进程从那里读取修复开关。
  */
 public final class SettingsStore {
     private static final String TAG = "ColorBackEnhance";
@@ -49,10 +49,6 @@ public final class SettingsStore {
     }
 
     // ------------------------------------------------------------------ 读取
-
-    public boolean getProbe() {
-        return readLocalBoolean(Prefs.KEY_PROBE, Prefs.DEFAULT_PROBE);
-    }
 
     public boolean getFix() {
         return readLocalBoolean(Prefs.KEY_FIX, Prefs.DEFAULT_FIX);
@@ -101,12 +97,6 @@ public final class SettingsStore {
 
     // ------------------------------------------------------------------ 写入
 
-    public void setProbe(boolean value) {
-        writeLocalBoolean(Prefs.KEY_PROBE, value);
-        pushOrMark();
-        notifyListeners();
-    }
-
     public void setFix(boolean value) {
         writeLocalBoolean(Prefs.KEY_FIX, value);
         pushOrMark();
@@ -121,7 +111,6 @@ public final class SettingsStore {
         }
         try {
             r.edit()
-                    .putBoolean(Prefs.KEY_PROBE, getProbe())
                     .putBoolean(Prefs.KEY_FIX, getFix())
                     .apply();
             writeLocalBoolean(KEY_PENDING_SYNC, false);
@@ -161,24 +150,21 @@ public final class SettingsStore {
                 return;
             }
             boolean pending = readLocalBoolean(KEY_PENDING_SYNC, false);
-            if (pending || !r.contains(Prefs.KEY_PROBE)) {
+            if (pending || !r.contains(Prefs.KEY_FIX)) {
                 // 本地有未同步改动，或框架里还没有配置：把本地推到框架。
                 r.edit()
-                        .putBoolean(Prefs.KEY_PROBE, getProbe())
                         .putBoolean(Prefs.KEY_FIX, getFix())
                         .apply();
                 writeLocalBoolean(KEY_PENDING_SYNC, false);
             } else {
                 // 框架里已有配置（例如重装模块）：以框架为准拉回本地。
-                boolean remoteProbe = r.getBoolean(Prefs.KEY_PROBE, Prefs.DEFAULT_PROBE);
                 boolean remoteFix = r.getBoolean(Prefs.KEY_FIX, Prefs.DEFAULT_FIX);
-                writeLocalBoolean(Prefs.KEY_PROBE, remoteProbe);
                 writeLocalBoolean(Prefs.KEY_FIX, remoteFix);
                 writeLocalBoolean(KEY_PENDING_SYNC, false);
             }
             service = boundService;
             remote = r;
-            Log.i(TAG, "已连接 LSPosed，probe=" + getProbe() + " fix=" + getFix());
+            Log.i(TAG, "已连接 LSPosed，fix=" + getFix());
         } catch (Throwable t) {
             Log.w(TAG, "连接 LSPosed 服务失败", t);
         }

@@ -1,8 +1,8 @@
 package io.github.grounzerliu.colorosbackenhance
 
-import android.content.ClipData
-import android.content.ClipboardManager
 import android.content.Context
+import android.content.Intent
+import android.net.Uri
 import android.widget.Toast
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
@@ -27,14 +27,13 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.BugReport
-import androidx.compose.material.icons.rounded.ContentCopy
+import androidx.compose.material.icons.rounded.Code
+import androidx.compose.material.icons.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.RestartAlt
 import androidx.compose.material.icons.rounded.Swipe
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
@@ -54,11 +53,11 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontFamily
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
-private const val ADB_CMD = "adb logcat -s ColorBackProbe"
+private const val REPO_URL = "https://github.com/GrounzerLiu/coloros-back-enhance"
+private const val REPO_DISPLAY = "github.com/GrounzerLiu/coloros-back-enhance"
 private val ConnectedGreen = Color(0xFF10B981)
 private val WaitingAmber = Color(0xFFF59E0B)
 
@@ -66,7 +65,6 @@ private val WaitingAmber = Color(0xFFF59E0B)
 fun ColorBackScreen() {
     val context = LocalContext.current
     val store = remember { SettingsStore.get(context) }
-    var probe by remember { mutableStateOf(store.getProbe()) }
     var fix by remember { mutableStateOf(store.getFix()) }
     var connected by remember { mutableStateOf(store.isConnected()) }
     var restarting by remember { mutableStateOf(false) }
@@ -75,7 +73,6 @@ fun ColorBackScreen() {
     val listener = remember {
         object : SettingsStore.Listener {
             override fun onSettingsChanged() {
-                probe = store.getProbe()
                 fix = store.getFix()
                 connected = store.isConnected()
             }
@@ -109,7 +106,7 @@ fun ColorBackScreen() {
             Spacer(Modifier.height(18.dp))
             Header()
             Spacer(Modifier.height(16.dp))
-            StatusCard(connected, probe, fix)
+            StatusCard(connected, fix)
             Spacer(Modifier.height(12.dp))
             RestartSystemUiCard(
                 restarting = restarting,
@@ -139,18 +136,6 @@ fun ColorBackScreen() {
             Spacer(Modifier.height(22.dp))
             SectionLabel("功能开关")
             ToggleCard(
-                icon = Icons.Rounded.BugReport,
-                tint = colors.primary,
-                title = "运行时诊断日志",
-                desc = "在 SystemUI 进程记录预测性返回分发与修复钩子的调用（日志标签 ColorBackProbe），只读诊断，不改变业务行为。",
-                checked = probe,
-                onCheckedChange = {
-                    probe = it
-                    store.setProbe(it)
-                },
-            )
-            Spacer(Modifier.height(12.dp))
-            ToggleCard(
                 icon = Icons.Rounded.Swipe,
                 tint = colors.secondary,
                 title = "恢复应用内跟手动画",
@@ -162,11 +147,11 @@ fun ColorBackScreen() {
                 },
             )
             Spacer(Modifier.height(22.dp))
-            SectionLabel("复现与取证")
-            StepsCard(context)
-            Spacer(Modifier.height(22.dp))
+            SectionLabel("项目")
+            RepositoryCard(context)
+            Spacer(Modifier.height(18.dp))
             Text(
-                "v0.2.0 · libxposed API 102 · 推荐作用域：com.android.systemui（可改）",
+                "v0.2.1 · libxposed API 102 · 推荐作用域：com.android.systemui（可改）",
                 style = MaterialTheme.typography.bodySmall,
                 color = colors.onSurfaceVariant,
                 modifier = Modifier.padding(bottom = 24.dp),
@@ -209,7 +194,7 @@ private fun Header() {
 }
 
 @Composable
-private fun StatusCard(connected: Boolean, probe: Boolean, fix: Boolean) {
+private fun StatusCard(connected: Boolean, fix: Boolean) {
     val colors = MaterialTheme.colorScheme
     Surface(
         shape = RoundedCornerShape(24.dp),
@@ -241,7 +226,6 @@ private fun StatusCard(connected: Boolean, probe: Boolean, fix: Boolean) {
             }
             Spacer(Modifier.height(14.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                StatusChip(if (probe) "诊断日志 开" else "诊断日志 关")
                 StatusChip(if (fix) "修复 开" else "修复 关")
                 StatusChip("作用域可改")
             }
@@ -326,7 +310,7 @@ private fun RestartSystemUiCard(
                         color = colors.onPrimary,
                     )
                     Spacer(Modifier.width(8.dp))
-                    Text(if (restarting) "正在重启…" else "使用 Root 重启系统界面")
+                    Text("正在重启…")
                 } else {
                     Icon(Icons.Rounded.RestartAlt, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(8.dp))
@@ -390,20 +374,23 @@ private fun ToggleCard(
 }
 
 @Composable
-private fun StepsCard(context: Context) {
+private fun RepositoryCard(context: Context) {
     val colors = MaterialTheme.colorScheme
     val dark = isSystemInDarkTheme()
-    val copy: () -> Unit = {
+    val openRepo: () -> Unit = {
         try {
-            val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
-            if (cm != null) {
-                cm.setPrimaryClip(ClipData.newPlainText("adb", ADB_CMD))
-                Toast.makeText(context.applicationContext, "已复制命令", Toast.LENGTH_SHORT).show()
-            } else {
-                Toast.makeText(context.applicationContext, "无法访问剪贴板", Toast.LENGTH_SHORT).show()
-            }
+            val intent = Intent(Intent.ACTION_VIEW, Uri.parse(REPO_URL))
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            context.startActivity(intent)
         } catch (t: Throwable) {
-            Toast.makeText(context.applicationContext, "复制失败：${t.message}", Toast.LENGTH_SHORT).show()
+            try {
+                Toast.makeText(
+                    context.applicationContext,
+                    "无法打开仓库链接：" + (t.message ?: "未找到可用浏览器"),
+                    Toast.LENGTH_SHORT,
+                ).show()
+            } catch (ignored: Throwable) {
+            }
         }
     }
     Surface(
@@ -412,72 +399,51 @@ private fun StepsCard(context: Context) {
         border = BorderStroke(1.dp, colors.outlineVariant),
     ) {
         Column(Modifier.fillMaxWidth().padding(16.dp)) {
-            StepRow("1", "在 LSPosed 管理器启用「ColorOS 返回增强」。推荐作用域只勾选 com.android.systemui；模块作用域可自由增删，但修复只在 SystemUI 进程生效。首次启用后重启一次手机；日常更新模块或切换开关后点上方「使用 Root 重启系统界面」即可。")
-            Spacer(Modifier.height(10.dp))
-            StepRow("2", "打开实现了 OnBackAnimationCallback 的应用，从屏幕最左或最右边缘向屏幕内慢慢滑 1~2 厘米，停顿一下再松手；也可滑回边缘取消。观察应用的跟手动画是否恢复。")
-            Spacer(Modifier.height(10.dp))
-            StepRow("3", "电脑连接手机后执行下面命令并复现，即可看到 ColorBackProbe 诊断日志：")
-            Spacer(Modifier.height(10.dp))
-            Surface(
-                shape = RoundedCornerShape(12.dp),
-                color = if (dark) Color(0xFF0F172A) else Color(0xFF111827),
-            ) {
-                Row(
-                    Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Box(
+                    Modifier
+                        .size(40.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(colors.primary.copy(alpha = 0.14f)),
+                    contentAlignment = Alignment.Center,
                 ) {
-                    Text(
-                        ADB_CMD,
-                        color = Color(0xFFE2E8F0),
-                        fontFamily = FontFamily.Monospace,
-                        fontSize = 12.sp,
-                        modifier = Modifier.weight(1f),
+                    Icon(
+                        Icons.Rounded.Code,
+                        contentDescription = null,
+                        tint = colors.primary,
+                        modifier = Modifier.size(22.dp),
                     )
-                    IconButton(onClick = copy, modifier = Modifier.size(32.dp)) {
-                        Icon(
-                            Icons.Rounded.ContentCopy,
-                            contentDescription = "复制命令",
-                            tint = Color(0xFF94A3B8),
-                            modifier = Modifier.size(18.dp),
-                        )
-                    }
+                }
+                Spacer(Modifier.width(12.dp))
+                Column(Modifier.weight(1f)) {
+                    Text("项目仓库", style = MaterialTheme.typography.titleMedium, color = colors.onSurface)
+                    Spacer(Modifier.height(4.dp))
+                    Text(
+                        "源码、更新记录与构建说明已公开在 GitHub，点击按钮跳转到系统浏览器。",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = colors.onSurfaceVariant,
+                    )
                 }
             }
-            Spacer(Modifier.height(8.dp))
-            Text(
-                "完整抓取：adb logcat -d -v time > back.log",
-                style = MaterialTheme.typography.bodySmall,
-                color = colors.onSurfaceVariant,
-                fontFamily = FontFamily.Monospace,
-            )
+            Spacer(Modifier.height(12.dp))
+            Surface(
+                shape = RoundedCornerShape(10.dp),
+                color = if (dark) Color(0xFF0F172A) else Color(0xFFF1F5F9),
+            ) {
+                Text(
+                    REPO_DISPLAY,
+                    fontFamily = FontFamily.Monospace,
+                    fontSize = 12.sp,
+                    color = colors.onSurfaceVariant,
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 9.dp),
+                )
+            }
+            Spacer(Modifier.height(10.dp))
+            Button(onClick = openRepo, modifier = Modifier.fillMaxWidth()) {
+                Icon(Icons.Rounded.OpenInNew, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(8.dp))
+                Text("在浏览器中打开 GitHub 仓库")
+            }
         }
-    }
-}
-
-@Composable
-private fun StepRow(index: String, text: String) {
-    val colors = MaterialTheme.colorScheme
-    Row(verticalAlignment = Alignment.Top) {
-        Box(
-            Modifier
-                .size(22.dp)
-                .clip(CircleShape)
-                .background(colors.primaryContainer),
-            contentAlignment = Alignment.Center,
-        ) {
-            Text(
-                index,
-                style = MaterialTheme.typography.labelMedium,
-                fontWeight = FontWeight.Bold,
-                color = colors.onPrimaryContainer,
-            )
-        }
-        Spacer(Modifier.width(10.dp))
-        Text(
-            text,
-            style = MaterialTheme.typography.bodySmall,
-            color = colors.onSurface,
-            modifier = Modifier.weight(1f),
-        )
     }
 }
