@@ -28,7 +28,9 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Code
+import androidx.compose.material.icons.rounded.BlurOn
 import androidx.compose.material.icons.rounded.OpenInNew
+import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.RestartAlt
 import androidx.compose.material.icons.rounded.Swipe
 import androidx.compose.material3.Button
@@ -66,6 +68,8 @@ fun ColorBackScreen() {
     val context = LocalContext.current
     val store = remember { SettingsStore.get(context) }
     var fix by remember { mutableStateOf(store.getFix()) }
+    var bili by remember { mutableStateOf(store.getBiliFix()) }
+    var seamlessOff by remember { mutableStateOf(store.getBiliSeamlessOff()) }
     var connected by remember { mutableStateOf(store.isConnected()) }
     var restarting by remember { mutableStateOf(false) }
     var restartMsg by remember { mutableStateOf<String?>(null) }
@@ -74,6 +78,8 @@ fun ColorBackScreen() {
         object : SettingsStore.Listener {
             override fun onSettingsChanged() {
                 fix = store.getFix()
+                bili = store.getBiliFix()
+                seamlessOff = store.getBiliSeamlessOff()
                 connected = store.isConnected()
             }
         }
@@ -106,7 +112,7 @@ fun ColorBackScreen() {
             Spacer(Modifier.height(18.dp))
             Header()
             Spacer(Modifier.height(16.dp))
-            StatusCard(connected, fix)
+            StatusCard(connected, fix, bili)
             Spacer(Modifier.height(12.dp))
             RestartSystemUiCard(
                 restarting = restarting,
@@ -146,12 +152,36 @@ fun ColorBackScreen() {
                     store.setFix(it)
                 },
             )
+            Spacer(Modifier.height(12.dp))
+            ToggleCard(
+                icon = Icons.Rounded.PlayArrow,
+                tint = colors.primary,
+                title = "哔哩哔哩预测性返回（实验）",
+                desc = "强制开启哔哩哔哩清单里关闭的预测性返回开关，让它内置的预测返回代码生效。需要在 LSPosed 作用域勾选 tv.danmaku.bili，并保持上面的修复开关开启；切换后请强停并重新打开哔哩哔哩。",
+                checked = bili,
+                onCheckedChange = {
+                    bili = it
+                    store.setBiliFix(it)
+                },
+            )
+            Spacer(Modifier.height(12.dp))
+            ToggleCard(
+                icon = Icons.Rounded.BlurOn,
+                tint = colors.primary,
+                title = "关闭哔哩哔哩无缝过渡",
+                desc = "ColorOS 会给哔哩哔哩的封面点击自动登记 ViewSeamless 无缝过渡；带上这个标记的页面（视频详情页等）会被系统判定为 ViewSeamless，从而禁用预测性返回动画、改用按键注入。关掉它就能拿回视频页的跟手动画，代价是打开视频时的无缝缩放过渡也会消失。需要重启哔哩哔哩进程生效。",
+                checked = seamlessOff,
+                onCheckedChange = {
+                    seamlessOff = it
+                    store.setBiliSeamlessOff(it)
+                },
+            )
             Spacer(Modifier.height(22.dp))
             SectionLabel("项目")
             RepositoryCard(context)
             Spacer(Modifier.height(18.dp))
             Text(
-                "v0.2.1 · libxposed API 102 · 推荐作用域：com.android.systemui（可改）",
+                "v0.4.0 · libxposed API 102 · 推荐作用域：com.android.systemui、tv.danmaku.bili（可改）",
                 style = MaterialTheme.typography.bodySmall,
                 color = colors.onSurfaceVariant,
                 modifier = Modifier.padding(bottom = 24.dp),
@@ -194,7 +224,7 @@ private fun Header() {
 }
 
 @Composable
-private fun StatusCard(connected: Boolean, fix: Boolean) {
+private fun StatusCard(connected: Boolean, fix: Boolean, bili: Boolean) {
     val colors = MaterialTheme.colorScheme
     Surface(
         shape = RoundedCornerShape(24.dp),
@@ -227,6 +257,7 @@ private fun StatusCard(connected: Boolean, fix: Boolean) {
             Spacer(Modifier.height(14.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 StatusChip(if (fix) "修复 开" else "修复 关")
+                StatusChip(if (bili) "B站实验 开" else "B站实验 关")
                 StatusChip("作用域可改")
             }
         }
