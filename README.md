@@ -3,6 +3,7 @@
 面向 ColorOS 17（Android 17）的 LSPosed 模块：在 SystemUI 进程修复系统边缘返回手势丢失的应用内预测性返回跟手进度，并可选地为单独关闭了预测性返回的应用（实验：哔哩哔哩）强制打开该能力。
 
 哔哩哔哩实验另有一项独立开关：视频详情页等由「ViewSeamless 无缝过渡」打开的页面会被 ColorOS 判定为 ViewSeamless 并禁用预测性返回动画，模块可以关掉这段过渡，把跟手动画拿回来。
+另有页内返回修复：为仍用旧式 `onBackPressed()` 分发的视频详情页注册预测性返回代理，手势期间由模块绘制窗口缩放跟手动画，松手后先交给该页面自己的返回分发，评论详情等内部浮层优先关闭。
 
 
 ## 原理与修复
@@ -16,6 +17,12 @@ ColorOS 17 对只实现 `android.window.OnBackAnimationCallback` 的应用，也
 哔哩哔哩清单里是 `android:enableOnBackInvokedCallback="false"`，框架会认为该应用不请求预测性返回，拒绝它注册的回调。开启「哔哩哔哩预测性返回（实验）」后，模块在 `tv.danmaku.bili` 进程里把 `WindowOnBackInvokedDispatcher.isOnBackInvokedCallbackEnabled` 的三个静态重载都强制为 `true`。
 
 视频详情页还有一层系统侧拦截：ColorOS 会给白名单三方应用自动登记 ViewSeamless 无缝过渡，点击封面时由 `OplusViewSeamlessRemoteManager.hookPerformClick` 把 `view_seamless_open` 写进启动 Intent。system_server 的 `OplusPredictiveBackAnimController.shouldInterceptPredictiveBackAnimation` 看到这个标记就判定为 ViewSeamless，直接打出 `disable predictive back anim and inject key event`，于是该页面只有按键注入、没有跟手动画。开启「关闭哔哩哔哩无缝过渡」后，模块让 `hookPerformClick` 空转，不再登记无缝过渡，返回手势重新走预测性返回；代价是打开视频时的无缝缩放过渡也会消失。
+
+### 哔哩哔哩页内返回路由与跟手动画
+
+B站视频详情页仍重写 `Activity.onBackPressed()`，由 `BackActionRepository` 依次让评论详情等内部浮层消费返回。强制打开预测性返回后，`OnBackPressedDispatcher` 没有启用的 `OnBackPressedCallback`，系统按跨 Activity 返回处理并在手势结束时直接结束视频页，评论详情里返回就会退回上一页。
+
+开启「强制启用预测性返回」后，模块为 `UnitedBizDetailsActivity` 额外注册一个 `OnBackAnimationCallback` 代理，系统改为把返回交给应用处理：拖动时按 `BackEvent` 进度缩小窗口内容并加圆角，松手时先调用该 Activity 自己的 `onBackPressed()`，评论详情等内部浮层优先关闭；页内没有消费者时仍按默认逻辑结束视频页。SystemUI 的跟手进度派发修复（首页开关）同时生效。
 
 
 ## 适用环境
@@ -69,6 +76,7 @@ ColorOS 17 对只实现 `android.window.OnBackAnimationCallback` 的应用，也
 ```
 app/src/main/java/io/github/grounzerliu/colorosbackenhance/
 ├── ColorBackModule.java    # LSPosed 入口：按应用/hook 判定与配置监听
+├── BiliBackAnimator.java   # B站视频详情页返回手势的窗口跟手动画
 ├── ColorBackApp.java       # 注册 XposedServiceHelper 监听
 ├── ModuleCatalog.java      # 支持的应用、hook 与实测版本
 ├── ConfigMigration.java    # 旧键 → 按应用键迁移
