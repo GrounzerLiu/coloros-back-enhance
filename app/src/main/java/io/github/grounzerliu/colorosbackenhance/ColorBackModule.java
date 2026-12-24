@@ -19,19 +19,15 @@ import io.github.libxposed.api.XposedModule;
 import io.github.libxposed.api.XposedModuleInterface;
 
 /**
- * LSPosed 入口，按包名分别安装两类 hook。
+ * LSPosed 入口：按当前进程包名安装该应用的 hook，并按 RemotePreferences 里的按应用配置决定是否生效。
  *
- * <p>SystemUI 进程（com.android.systemui）：ColorOS 17 对实现了 OnBackAnimationCallback
- * 的应用也会令 BackAnimationController.isAppProgressGenerationAllowed() 返回 true，
- * 导致 SystemUI 跳过 onBackProgressed 派发且不接管触摸指针。修复开关打开后把
- * true 改成 false，让 SystemUI 重新逐帧派发进度。</p>
+ * <p>SystemUI（com.android.systemui）：ColorOS 17 对实现了 OnBackAnimationCallback 的应用也会令
+ * BackAnimationController.isAppProgressGenerationAllowed() 返回 true，导致 SystemUI 跳过
+ * onBackProgressed 派发且不接管触摸指针；hook 开关打开后把 true 改成 false。</p>
  *
- * <p>哔哩哔哩进程（tv.danmaku.bili，实验）：B 站清单里 enableOnBackInvokedCallback="false"，
- * 框架认为该应用不请求预测性返回，androidx 注册的回调会被拒收。开关打开后把
- * WindowOnBackInvokedDispatcher.isOnBackInvokedCallbackEnabled 的各重载强制为 true。</p>
- *
- * <p>所有初始化、配置读取和反射步骤都做了异常隔离，任何一步失败只记录日志，
- * 不影响宿主自身行为。</p>
+ * <p>哔哩哔哩（tv.danmaku.bili）：B 站清单关闭了 enableOnBackInvokedCallback，框架会拒收它注册的回调；
+ * hook 开关打开后把 WindowOnBackInvokedDispatcher.isOnBackInvokedCallbackEnabled 的各重载强制为 true。
+ * 另有 ViewSeamless 拦截，避免视频详情页被系统判定为无缝过渡而禁用预测返回动画。</p>
  */
 @Keep
 public class ColorBackModule extends XposedModule {
@@ -44,38 +40,34 @@ public class ColorBackModule extends XposedModule {
     }
 
     private static void plog(int level, String message, Throwable t) {
-        if (t != null) {
-            Log.e(LOG_TAG, message, t);
-        } else if (level >= Log.ERROR) {
-            Log.e(LOG_TAG, message);
-        } else if (level >= Log.WARN) {
-            Log.w(LOG_TAG, message);
-        } else {
-            Log.i(LOG_TAG, message);
+        try {
+            Log.println(level, LOG_TAG, message
+                    + (t == null ? "" : " | " + t.getClass().getSimpleName() + ": " + t.getMessage()));
+        } catch (Throwable ignored) {
         }
     }
 
     private final Object initLock = new Object();
     private final List<XposedInterface.HookHandle> hooks =
             Collections.synchronizedList(new ArrayList<>());
+
     private boolean initialized;
     private boolean hooked;
     private SharedPreferences prefs;
+    private volatile String targetPkg;
+    private volatile boolean appEnabled;
     private volatile boolean fix = Prefs.DEFAULT_FIX;
     private volatile boolean bili = Prefs.DEFAULT_BILI;
-    private volatile boolean loggedBiliForce;
     private volatile boolean biliSeamlessOff = Prefs.DEFAULT_BILI_SEAMLESS_OFF;
+    private volatile boolean loggedFix;
+    private volatile boolean loggedBiliForce;
     private volatile boolean loggedSeamless;
 
     private final SharedPreferences.OnSharedPreferenceChangeListener prefsListener =
             (sp, key) -> {
                 try {
-                    if (key == null || Prefs.KEY_FIX.equals(key) || Prefs.KEY_BILI.equals(key)
-                            || Prefs.KEY_BILI_SEAMLESS_OFF.equals(key)) {
-                        reload();
-                        plog(Log.INFO, P + "远程配置变更 " + key + " fix=" + fix + " bili=" + bili
-                                + " seamlessOff=" + biliSeamlessOff);
-                    }
+                    reload();
+                    plog(Log.INFO, P + "远程配置变更 key=" + key + " " + state());
                 } catch (Throwable t) {
                     try {
                         plog(Log.WARN, P + "处理配置变更异常: " + t, t);
@@ -101,12 +93,11 @@ public class ColorBackModule extends XposedModule {
     public void onPackageReady(XposedModuleInterface.PackageReadyParam param) {
         try {
             String pkg = param == null ? null : param.getPackageName();
-            boolean isSystemUi = Prefs.SYSTEMUI_PACKAGE.equals(pkg);
-            boolean isBili = Prefs.BILI_PACKAGE.equals(pkg);
-            if (!isSystemUi && !isBili) {
+            if (ModuleCatalog.find(pkg) == null) {
                 plog(Log.INFO, P + "跳过无关进程 pkg=" + pkg);
                 return;
             }
+            targetPkg = pkg;
             synchronized (initLock) {
                 if (!initialized) {
                     initialized = true;
@@ -123,10 +114,10 @@ public class ColorBackModule extends XposedModule {
                     }
                 }
                 reload();
-                plog(Log.INFO, P + "onPackageReady pkg=" + pkg + " fix=" + fix + " bili=" + bili);
+                plog(Log.INFO, P + "onPackageReady pkg=" + pkg + " " + state());
                 if (!hooked) {
                     hooked = true;
-                    if (isSystemUi) {
+                    if (Prefs.SYSTEMUI_PACKAGE.equals(pkg)) {
                         try {
                             hookSystemUi(param.getClassLoader());
                         } catch (Throwable t) {
@@ -149,26 +140,50 @@ public class ColorBackModule extends XposedModule {
         }
     }
 
+    private String state() {
+        return "app=" + appEnabled + " fix=" + fix + " bili=" + bili
+                + " seamlessOff=" + biliSeamlessOff;
+    }
+
     private void reload() {
         SharedPreferences p = prefs;
-        if (p == null) {
+        String pkg = targetPkg;
+        if (p == null || pkg == null) {
             return;
         }
-        try {
-            fix = p.getBoolean(Prefs.KEY_FIX, Prefs.DEFAULT_FIX);
-        } catch (Throwable t) {
-            plog(Log.WARN, P + "读取远程配置 fix 失败，沿用当前值: " + t, t);
+        appEnabled = readWithLegacy(p, Prefs.keyAppEnabled(pkg),
+                ModuleCatalog.legacyMasterKey(pkg), ModuleCatalog.defaultAppEnabled(pkg), "app");
+        if (Prefs.SYSTEMUI_PACKAGE.equals(pkg)) {
+            fix = readWithLegacy(p, Prefs.keyHook(pkg, ModuleCatalog.HOOK_PROGRESS_DISPATCH),
+                    Prefs.KEY_FIX, ModuleCatalog.defaultHookEnabled(pkg, ModuleCatalog.HOOK_PROGRESS_DISPATCH),
+                    "progress");
+        } else if (Prefs.BILI_PACKAGE.equals(pkg)) {
+            bili = readWithLegacy(p, Prefs.keyHook(pkg, ModuleCatalog.HOOK_FORCE_PREDICTIVE),
+                    Prefs.KEY_BILI, ModuleCatalog.defaultHookEnabled(pkg, ModuleCatalog.HOOK_FORCE_PREDICTIVE),
+                    "forcePredictive");
+            biliSeamlessOff = readWithLegacy(p, Prefs.keyHook(pkg, ModuleCatalog.HOOK_SEAMLESS_OFF),
+                    Prefs.KEY_BILI_SEAMLESS_OFF,
+                    ModuleCatalog.defaultHookEnabled(pkg, ModuleCatalog.HOOK_SEAMLESS_OFF), "seamlessOff");
         }
+    }
+
+    private static boolean readWithLegacy(SharedPreferences p, String key, String legacyKey,
+            boolean def, String label) {
         try {
-            bili = p.getBoolean(Prefs.KEY_BILI, Prefs.DEFAULT_BILI);
+            if (p.contains(key)) {
+                return p.getBoolean(key, def);
+            }
         } catch (Throwable t) {
-            plog(Log.WARN, P + "读取远程配置 bili 失败，沿用当前值: " + t, t);
+            plog(Log.WARN, P + "读取配置 " + label + " 失败: " + t, t);
         }
-        try {
-            biliSeamlessOff = p.getBoolean(Prefs.KEY_BILI_SEAMLESS_OFF, Prefs.DEFAULT_BILI_SEAMLESS_OFF);
-        } catch (Throwable t) {
-            plog(Log.WARN, P + "读取远程配置 seamlessOff 失败，沿用当前值: " + t, t);
+        if (legacyKey != null) {
+            try {
+                return p.getBoolean(legacyKey, def);
+            } catch (Throwable t) {
+                plog(Log.WARN, P + "读取旧配置 " + label + " 失败: " + t, t);
+            }
         }
+        return def;
     }
 
     private void hookSystemUi(ClassLoader cl) {
@@ -180,8 +195,11 @@ public class ColorBackModule extends XposedModule {
             hooks.add(hook(m).intercept(chain -> {
                 Object ret = chain.proceed();
                 boolean orig = Boolean.TRUE.equals(ret);
-                if (fix && orig) {
-                    plog(Log.INFO, P + "FIX isAppProgressGenerationAllowed true -> false");
+                if (appEnabled && fix && orig) {
+                    if (!loggedFix) {
+                        loggedFix = true;
+                        plog(Log.INFO, P + "FIX isAppProgressGenerationAllowed true -> false");
+                    }
                     return Boolean.FALSE;
                 }
                 return ret;
@@ -204,7 +222,7 @@ public class ColorBackModule extends XposedModule {
             if (installed == 0) {
                 plog(Log.ERROR, P + "BILI 未匹配到任何 isOnBackInvokedCallbackEnabled 重载");
             } else {
-            plog(Log.INFO, P + "BILI flag hooks installed: " + installed);
+                plog(Log.INFO, P + "BILI flag hooks installed: " + installed);
             }
         } catch (Throwable t) {
             plog(Log.ERROR, P + "hookBili 失败 " + WOBID_CLASS + ": " + t, t);
@@ -216,8 +234,7 @@ public class ColorBackModule extends XposedModule {
      * 关闭哔哩哔哩的 ViewSeamless 无缝过渡。OPPO 会给白名单三方应用自动登记共享元素动画：
      * 点击封面时 OplusViewSeamlessRemoteManager.hookPerformClick 会把 view_seamless_open
      * 写进启动 Intent；system_server 的 OplusPredictiveBackAnimController 看到该标记就
-     * 判定 ViewSeamless，"disable predictive back anim and inject key event"，
-     * 视频详情页因此没有跟手动画。拦掉这个入口后不再登记无缝过渡，返回手势重新走预测性返回。
+     * 判定 ViewSeamless，禁用预测性返回动画并改为按键注入。拦掉这个入口后不再登记无缝过渡。
      */
     private void hookBiliSeamless(ClassLoader cl) {
         String cls = "android.app.viewseamless.OplusViewSeamlessRemoteManager";
@@ -236,7 +253,7 @@ public class ColorBackModule extends XposedModule {
             }
             target.setAccessible(true);
             hooks.add(hook(target).intercept(chain -> {
-                if (!bili || !biliSeamlessOff) {
+                if (!appEnabled || !biliSeamlessOff) {
                     return chain.proceed();
                 }
                 if (!loggedSeamless) {
@@ -258,7 +275,7 @@ public class ColorBackModule extends XposedModule {
             Method m = c.getDeclaredMethod("isOnBackInvokedCallbackEnabled", params);
             m.setAccessible(true);
             hooks.add(hook(m).intercept(chain -> {
-                if (!bili) {
+                if (!appEnabled || !bili) {
                     return chain.proceed();
                 }
                 Object orig = chain.proceed();

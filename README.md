@@ -31,17 +31,23 @@ ColorOS 17 对只实现 `android.window.OnBackAnimationCallback` 的应用，也
 
 ## 使用
 
-1. 在 LSPosed 管理器启用「ColorOS 返回增强」，作用域勾选 `com.android.systemui`，然后重启手机。
-2. 打开「ColorOS 返回增强」，开启「恢复应用内跟手动画」。
-   - 使用哔哩哔哩实验开关时，同时勾选作用域 `tv.danmaku.bili` 并开启「哔哩哔哩预测性返回（实验）」，强停哔哩哔哩后重新打开。
-   - 视频详情页需要额外开启「关闭哔哩哔哩无缝过渡」（默认开启），同样要强停哔哩哔哩后重新打开。
-3. 点「使用 Root 重启系统界面」，或执行：
+模块 App 分三个页签：**首页**（连接状态、设备信息、重启 SystemUI）、**应用**（支持的应用列表，每个应用一个总开关，点进详情单独开关它的 hook）、**设置**（外观：主题模式与动态取色）。
+
+1. 在 LSPosed 管理器启用「ColorOS 返回增强」，作用域勾选 `com.android.systemui`；使用哔哩哔哩实验时追加 `tv.danmaku.bili`，然后重启手机。
+2. 打开「ColorOS 返回增强 → 应用」：
+   - 打开「系统界面」总开关，详情里的「恢复应用内跟手动画」默认开启；改完点「使用 Root 重启系统界面」让 SystemUI 重新加载模块。
+   - 打开「哔哩哔哩」总开关，详情里可分别控制「强制启用预测性返回」与「关闭 ViewSeamless 无缝过渡」（后者默认开启）；改完需强停哔哩哔哩后重新打开。
+3. 也可以手动重启 SystemUI：
 
    ```bash
    adb shell su -c 'kill -9 $(pidof com.android.systemui)'
    ```
 
 4. 在实现了 `OnBackAnimationCallback` 的应用中从屏幕边缘慢滑，观察跟手动画。
+
+应用列表与详情页会显示模块实测的适配版本（系统界面按 ColorOS 构建号，哔哩哔哩按 versionName / versionCode）。若与当前安装版本不一致会给出提示——hook 依赖被 hook 应用的类结构，版本不同可能失效，遇到问题请附上该版本号反馈。
+
+配置键按应用命名（`app.<包名>.enabled` 与 `app.<包名>.hook.<hook>`），升级到 0.5.0 时会自动从旧的全局开关迁移。App 内的界面跳转支持预测性返回手势：详情页是覆盖在列表上的独立页面，滑入滑出时列表保持可见。
 
 ## 构建
 
@@ -62,14 +68,25 @@ ColorOS 17 对只实现 `android.window.OnBackAnimationCallback` 的应用，也
 
 ```
 app/src/main/java/io/github/grounzerliu/colorosbackenhance/
-├── ColorBackModule.java    # LSPosed 入口：修复 hook 与配置监听
+├── ColorBackModule.java    # LSPosed 入口：按应用/hook 判定与配置监听
 ├── ColorBackApp.java       # 注册 XposedServiceHelper 监听
+├── ModuleCatalog.java      # 支持的应用、hook 与实测版本
+├── ConfigMigration.java    # 旧键 → 按应用键迁移
 ├── Prefs.java              # 配置键与常量
 ├── SettingsStore.java      # 本地设置 ↔ RemotePreferences 同步
+├── AppearanceStore.java    # 主题 / 动态取色
 ├── SystemUiRestarter.java  # Root 重启 SystemUI
-├── SettingsScreen.kt       # Compose 设置页
 ├── MainActivity.kt
-└── Theme.kt
+├── Theme.kt                # 亮暗色板与动态取色
+└── ui/
+    ├── ColorBackApp.kt     # 根导航（页签过渡 + 详情覆盖层 + 预测返回）
+    ├── Components.kt       # 通用组件与底栏
+    ├── HomeScreen.kt       # 首页
+    ├── AppsScreen.kt       # 应用列表
+    ├── AppDetailScreen.kt  # 应用详情
+    ├── SettingsScreen.kt   # 设置
+    ├── VersionUi.kt        # 适配版本对比
+    └── DetailUi.kt         # 详情页 hook 文案
 app/src/main/resources/META-INF/xposed/
 ├── module.prop             # libxposed API 102
 ├── scope.list              # com.android.systemui
